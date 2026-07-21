@@ -1,0 +1,93 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Drowsy Detection</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; }
+    #video { width: 480px; height: 360px; background: #000; }
+    #status { font-weight: bold; margin-top: 10px; }
+    button { padding: 8px 12px; margin: 5px; }
+  </style>
+</head>
+<body>
+  <h2>Drowsy Detection — Worker Monitoring</h2>
+  <video id="video" autoplay muted></video><br>
+  <button id="start">Start Detection</button>
+  <button id="stop" disabled>Stop Detection</button>
+  <div id="status">Status: <span id="state">Idle</span></div>
+  <div>Probability: <span id="prob">--</span></div>
+
+  <script>
+    let video = document.getElementById('video');
+    let startBtn = document.getElementById('start');
+    let stopBtn = document.getElementById('stop');
+    let stateSpan = document.getElementById('state');
+    let probSpan = document.getElementById('prob');
+    let sending = false;
+    let sessionId = Math.random().toString(36).substring(2, 10);
+    let intervalHandle = null;
+
+    async function setupCamera(){
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        video.srcObject = stream;
+        await new Promise(res=> video.onloadedmetadata = res);
+      } catch (e) {
+        alert('Camera access denied or not available: ' + e.message);
+      }
+    }
+
+    function captureFrame(){
+      const canvas = document.createElement('canvas');
+      canvas.width = 96; canvas.height = 96;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      return new Promise(res=> canvas.toBlob(res, 'image/jpeg', 0.8));
+    }
+
+    async function sendFrame(){
+      if (!sending) return;
+      const blob = await captureFrame();
+      const fd = new FormData();
+      fd.append('image', blob, 'frame.jpg');
+      fd.append('session_id', sessionId);
+      try {
+        const r = await fetch('/predict', { method:'POST', body: fd });
+        const j = await r.json();
+        if (j.status){
+          stateSpan.innerText = j.status;
+          probSpan.innerText = (j.probability).toFixed(3);
+        } else if (j.error){
+          stateSpan.innerText = 'Error: ' + j.error;
+        }
+      } catch (e){
+        stateSpan.innerText = 'Error: ' + e.message;
+      }
+    }
+
+    startBtn.addEventListener('click', async ()=>{
+      await setupCamera();
+      sending = true;
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+      stateSpan.innerText = 'Starting...';
+      intervalHandle = setInterval(sendFrame, 1000); // send every 1 second
+    });
+
+    stopBtn.addEventListener('click', ()=>{
+      sending = false;
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+      stateSpan.innerText = 'Stopped';
+      probSpan.innerText = '--';
+      if (intervalHandle) clearInterval(intervalHandle);
+      // optionally stop camera tracks
+      if (video.srcObject){
+        video.srcObject.getTracks().forEach(t=>t.stop());
+        video.srcObject = null;
+      }
+    });
+  </script>
+</body>
+</html>
